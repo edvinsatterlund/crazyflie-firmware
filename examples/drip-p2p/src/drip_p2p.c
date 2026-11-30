@@ -35,7 +35,7 @@ uint16_t seq_num = 0;
 
 uint8_t reconstructed_id;
 uint16_t first_seq;
-char reconstructed_message[MESSAGE_LENGTH];
+char reconstructed_message[MESSAGE_LENGTH + 1];
 
 char reconstructed_body[1+SEQ_NUM_LENGTH+MESSAGE_LENGTH];
 
@@ -83,9 +83,10 @@ void p2pcallbackHandler(P2PPacket *p)
 
     // Extract message (bytes 3-13)
     memcpy(reconstructed_message, &p->data[1 + SEQ_NUM_LENGTH], MESSAGE_LENGTH);
+    reconstructed_message[MESSAGE_LENGTH] = '\0';
 
     // Extract body (bytes 0-13)
-    memcpy(reconstructed_body, &p->data[0], MESSAGE_LENGTH);
+    memcpy(reconstructed_body, &p->data[0], sizeof(reconstructed_body));
 
     memcpy(reconstructed_public, &p->data[1 + SEQ_NUM_LENGTH + MESSAGE_LENGTH], PUBLIC_LENGTH);
 
@@ -95,12 +96,18 @@ void p2pcallbackHandler(P2PPacket *p)
   else if (received_seq == (uint16_t)(first_seq + 1)){// odd, second packet
 
     memcpy(reconstructed_sign, &first_sign, SIGN_FIRST_PACKET);
-    memcpy(&reconstructed_sign[14], &p->data[1], SIGN_SECOND_PACKET);
+    memcpy(&reconstructed_sign[SIGN_FIRST_PACKET], &p->data[1 + SEQ_NUM_LENGTH], SIGN_SECOND_PACKET);
 
+    print_hex("REKONSTRUERAT: ", reconstructed_sign, sizeof(reconstructed_sign));
+    int success = verify(reconstructed_sign, reconstructed_public, reconstructed_body, sizeof(reconstructed_body));
+    DEBUG_PRINT("\n%d", success);
+    if (success == 0) {
+      DEBUG_PRINT("Verified.\n");
+    }
+    else {
+      DEBUG_PRINT("NOT Verified.\n");
+    }
   }
-
-  print_hex("REKONSTRUERAT: ", reconstructed_sign, 64);
-  
 
   // Parse the data from the other crazyflie and print it
   /*
@@ -119,97 +126,61 @@ uint8_t public_key[32];
 
 void key_generation()
 {
-
-    uint8_t signature[64];
-
     if (!generate_keys(private_key, public_key)) {
       DEBUG_PRINT("Failed to load or generate persistent keys.\n");
       return;
     }
 
-    //print_hex("Public Key", public_key, sizeof(public_key));
-    //print_hex("Private Key", private_key, sizeof(private_key));
-
-    char message[] = "Hello Test!";
-    sign(signature, private_key, message, strlen(message));
-
-    DEBUG_PRINT("\n");
-    //print_hex("Signature", signature, sizeof(signature));
-
-    int success;
-    success = verify(signature, public_key, message, strlen(message));
-    DEBUG_PRINT("\n%d", success);
-    if (success == 0) {
-      DEBUG_PRINT("Verified.\n");
-    }
-    else {
-      DEBUG_PRINT("NOT Verified.\n");
-    }
+    DEBUG_PRINT("Persistent keys ready.\n");
 }
 
 void appMain()
 {
   DEBUG_PRINT("Waiting for activation ...\n");
-    // First packet:
-    // 1 byte: ID
-    // 2 byte: seq number
-    // 11 byte: Hello world
-    // 32 byte: Public key
-    // 14 bytes: 14 from signature
-    
-    // Second packet:
-    // 50 bytes: signature
-    // 1 byte: \0
+  // First packet:
+  // 1 byte: ID
+  // 2 byte: seq number
+  // 11 byte: Hello world
+  // 32 byte: Public key
+  // 14 bytes: 14 from signature
+  
+  // Second packet:
+  // 50 bytes: signature
+  // 1 byte: \0
 
-    // Initialize the p2p packet 
-    static P2PPacket p_reply_first;
-    static P2PPacket p_reply_second;
+  // Initialize the p2p packet 
+  static P2PPacket p_reply_first;
+  static P2PPacket p_reply_second;
 
-    p_reply_first.port=0x00;
-    p_reply_second.port=0x00;
-    
-    // Get the current address of the crazyflie and obtain
-    //   the last two digits and send it as the first byte
-    //   of the payload of the first packet
-    uint64_t address = configblockGetRadioAddress();
-    uint8_t my_id =(uint8_t)((address) & 0x00000000ff);
+  p_reply_first.port=0x00;
+  p_reply_second.port=0x00;
+  
+  // Get the current address of the crazyflie and obtain
+  //   the last two digits and send it as the first byte
+  //   of the payload of the first packet
+  uint64_t address = configblockGetRadioAddress();
+  uint8_t my_id =(uint8_t)((address) & 0x00000000ff);
 
-    uint8_t message[60];
-    message[0] = my_id;
+  uint8_t message[60];
+  message[0] = my_id;
 
-    // SEQ NUM SET IN LOOP
+  // SEQ NUM SET IN LOOP
 
-    // Put a string in the message
-    char *str="Hello World";
-    memcpy(&message[1+SEQ_NUM_LENGTH], str, sizeof(char)*MESSAGE_LENGTH);
+  // Put a string in the message
+  char *str="Hello World";
+  memcpy(&message[1+SEQ_NUM_LENGTH], str, sizeof(char)*MESSAGE_LENGTH);
 
-    // generate keys
-    key_generation();
-    
-    uint8_t signature[64];
-    sign(signature, private_key, message, MESSAGE_LENGTH+1);
+  // generate keys
+  key_generation();
+  
+  uint8_t signature[64];
 
-    // Continue building message with public key
-    memcpy(&message[1+MESSAGE_LENGTH], public_key, sizeof(char)*32);
-
-    // Put first 14 bytes of signature in message, (first packet)
-    memcpy(&message[1+MESSAGE_LENGTH+32], signature, sizeof(char)*SIGN_FIRST_PACKET);
-
-    // Copy message to first packet
-    memcpy(&p_reply_first.data[0], message, sizeof(char)*MAX_PAYLOAD);
-
-    // Build second packet, remaining 50 bytes of signature
-    memcpy(&p_reply_second.data[0], &signature[SIGN_FIRST_PACKET], sizeof(char)*SIGN_SECOND_PACKET);
-
-    char *nullterm = "\0";
-    memcpy(&p_reply_second.data[SIGN_SECOND_PACKET], nullterm, sizeof(char));
-
-    // Register the callback function so that the CF can receive packets as well.
-    p2pRegisterCB(p2pcallbackHandler);
-    
-    // Set the size, which is the amount of bytes the payload with ID and the string 
-    p_reply_first.size=sizeof(char)*60;
-    p_reply_second.size=sizeof(char)*51;
+  // Register the callback function so that the CF can receive packets as well.
+  p2pRegisterCB(p2pcallbackHandler);
+  
+  // Set the size, which is the amount of bytes the payload with ID and the string 
+  p_reply_first.size=sizeof(char)*60;
+  p_reply_second.size=sizeof(char)*54;
 
   while(1) {
     // Send a message every 2 seconds
@@ -222,13 +193,28 @@ void appMain()
     //print_hex("Private Key", private_key, sizeof(private_key));
     vTaskDelay(M2T(2000));
 
-    // First packet
-    p_reply_first.data[0] = my_id;
 
-    memcpy(&p_reply_first.data[1], &seq_num, sizeof(seq_num));
+    // Continue building message with public key
+    memcpy(&message[1+SEQ_NUM_LENGTH+MESSAGE_LENGTH], public_key, sizeof(char)*32);
+
+    memcpy(&message[1], &seq_num, sizeof(seq_num));
+    seq_num++;
+
+    sign(signature, private_key, message, MESSAGE_LENGTH+SEQ_NUM_LENGTH+1);
+
+    // Put first 14 bytes of signature in message, (first packet)
+    memcpy(&message[1+MESSAGE_LENGTH+32+2], signature, sizeof(char)*SIGN_FIRST_PACKET);
+
+    // Copy message to first packet
+    memcpy(&p_reply_first.data[0], message, sizeof(char)*MAX_PAYLOAD);
+
+    // Build second packet, remaining 50 bytes of signature
+    memcpy(&p_reply_second.data[3], &signature[SIGN_FIRST_PACKET], sizeof(char)*SIGN_SECOND_PACKET);
+
+    char *nullterm = "\0";
+    memcpy(&p_reply_second.data[3 + SIGN_SECOND_PACKET], nullterm, sizeof(char));
 
     radiolinkSendP2PPacketBroadcast(&p_reply_first);
-    seq_num++;
 
     // Second packet
     p_reply_second.data[0] = my_id;
