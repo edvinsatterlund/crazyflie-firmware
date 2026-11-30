@@ -27,56 +27,25 @@
 #define SIGN_SECOND_PACKET 50
 #define SEQ_NUM_LENGTH 2
 #define PUBLIC_LENGTH 32
+#define PRIVATE_LENGTH 64
+#define RECONSTRUCTED_PACKET_LENGTH 111
 
 uint16_t seq_num = 0;
 
-uint8_t* other_id;
-uint16_t* other_seq_num;
-char* other_body;
-uint8_t* other_public;
 
-char other_buffer[MAX_PAYLOAD-SIGN_FIRST_PACKET];
+uint8_t reconstructed_id;
+uint16_t first_seq;
+char reconstructed_message[MESSAGE_LENGTH];
 
-uint8_t other_sign[64]; // Cannot be pointer since fragmented
+char reconstructed_body[1+SEQ_NUM_LENGTH+MESSAGE_LENGTH];
 
-void p2pcallbackHandler(P2PPacket *p)
-{
-  // Save everything up to signature into buffer
-  memcpy(&other_buffer, &p->data[0], sizeof(char)*MAX_PAYLOAD-SIGN_FIRST_PACKET);
+uint8_t reconstructed_public[PUBLIC_LENGTH];
 
-  other_id = (uint8_t*)&other_buffer[0];
-  other_seq_num = (uint16_t*)&other_buffer[1];
-  other_public = (uint8_t*)&other_buffer[1+SEQ_NUM_LENGTH];
-  other_body = &other_buffer[1+ SEQ_NUM_LENGTH+ PUBLIC_LENGTH];
+uint8_t first_sign[SIGN_FIRST_PACKET];
+
+uint8_t reconstructed_sign[SIGN_FIRST_PACKET+SIGN_SECOND_PACKET];
 
 
-  // Odd, first packet
-  if (*other_seq_num % 2 != 0){
-
-
-
-
-  }
-
-
-
-
-
-  // Parse the data from the other crazyflie and print it
-  uint8_t other_id = p->data[0];
-  static char msg[MESSAGE_LENGTH + 1];
-  memcpy(&msg, &p->data[1], sizeof(char)*MESSAGE_LENGTH);
-  msg[MESSAGE_LENGTH] = 0;
-  uint8_t rssi = p->rssi;
-
-
-
-
-
-
-
-  DEBUG_PRINT("[RSSI: -%d dBm] Message from CF nr. %d, %s\n", rssi, other_id, msg);
-}
 
 void print_hex(const char *label, const uint8_t *data, size_t len) {
     static const char hex[] = "0123456789abcdef";
@@ -88,6 +57,61 @@ void print_hex(const char *label, const uint8_t *data, size_t len) {
     }
     buf[2 * len] = '\0';
     DEBUG_PRINT("%s: %s\n", label, buf);
+}
+
+
+
+void p2pcallbackHandler(P2PPacket *p)
+{
+  
+  uint8_t id = p->data[0];
+
+  uint16_t received_seq;
+  memcpy(&received_seq, &p->data[1], sizeof(received_seq));
+
+  DEBUG_PRINT("ID: %u, SEQ: %u\n", id, received_seq);
+
+
+  // Even, first packet
+  if (received_seq % 2 == 0){
+    
+    // Extract ID (byte 0)
+    memcpy(&reconstructed_id, &p->data[0], sizeof(reconstructed_id));
+
+    // Extract sequence number (bytes 1-2)
+    memcpy(&first_seq, &p->data[1], sizeof(first_seq));
+
+    // Extract message (bytes 3-13)
+    memcpy(reconstructed_message, &p->data[1 + SEQ_NUM_LENGTH], MESSAGE_LENGTH);
+
+    // Extract body (bytes 0-13)
+    memcpy(reconstructed_body, &p->data[0], MESSAGE_LENGTH);
+
+    memcpy(reconstructed_public, &p->data[1 + SEQ_NUM_LENGTH + MESSAGE_LENGTH], PUBLIC_LENGTH);
+
+    memcpy(first_sign, &p->data[1 + SEQ_NUM_LENGTH + MESSAGE_LENGTH + PUBLIC_LENGTH], SIGN_FIRST_PACKET);
+
+  }
+  else if (received_seq == (uint16_t)(first_seq + 1)){// odd, second packet
+
+    memcpy(reconstructed_sign, &first_sign, SIGN_FIRST_PACKET);
+    memcpy(&reconstructed_sign[14], &p->data[1], SIGN_SECOND_PACKET);
+
+  }
+
+  print_hex("REKONSTRUERAT: ", reconstructed_sign, 64);
+  
+
+  // Parse the data from the other crazyflie and print it
+  /*
+  uint8_t other_id = p->data[0];
+  static char msg[MESSAGE_LENGTH + 1];
+  memcpy(&msg, &p->data[1], sizeof(char)*MESSAGE_LENGTH);
+  msg[MESSAGE_LENGTH] = 0;
+  uint8_t rssi = p->rssi;
+  
+  DEBUG_PRINT("[RSSI: -%d dBm] Message from CF nr. %d, %s\n", rssi, other_id, msg);
+  */
 }
 
 uint8_t private_key[64];
@@ -103,14 +127,14 @@ void key_generation()
       return;
     }
 
-    print_hex("Public Key", public_key, sizeof(public_key));
-    print_hex("Private Key", private_key, sizeof(private_key));
+    //print_hex("Public Key", public_key, sizeof(public_key));
+    //print_hex("Private Key", private_key, sizeof(private_key));
 
     char message[] = "Hello Test!";
     sign(signature, private_key, message, strlen(message));
 
     DEBUG_PRINT("\n");
-    print_hex("Signature", signature, sizeof(signature));
+    //print_hex("Signature", signature, sizeof(signature));
 
     int success;
     success = verify(signature, public_key, message, strlen(message));
@@ -185,7 +209,7 @@ void appMain()
     
     // Set the size, which is the amount of bytes the payload with ID and the string 
     p_reply_first.size=sizeof(char)*60;
-    p_reply_first.size=sizeof(char)*51;
+    p_reply_second.size=sizeof(char)*51;
 
   while(1) {
     // Send a message every 2 seconds
@@ -193,18 +217,26 @@ void appMain()
     //    however since they are sending every 2 seconds, and they are not started up at the same
     //    time and their internal clocks are different, there is not really something to worry about
 
-    DEBUG_PRINT("IT WORKS\n");
-    print_hex("Public Key", public_key, sizeof(public_key));
-    print_hex("Private Key", private_key, sizeof(private_key));
+    //DEBUG_PRINT("IT WORKS\n");
+    //print_hex("Public Key", public_key, sizeof(public_key));
+    //print_hex("Private Key", private_key, sizeof(private_key));
     vTaskDelay(M2T(2000));
 
-    seq_num++;
-    // Copy message to first packet
-    memcpy(&p_reply_first.data[1], &seq_num, sizeof(char)*SEQ_NUM_LENGTH);
+    // First packet
+    p_reply_first.data[0] = my_id;
+
+    memcpy(&p_reply_first.data[1], &seq_num, sizeof(seq_num));
 
     radiolinkSendP2PPacketBroadcast(&p_reply_first);
-    radiolinkSendP2PPacketBroadcast(&p_reply_second);
+    seq_num++;
 
+    // Second packet
+    p_reply_second.data[0] = my_id;
+
+    memcpy(&p_reply_second.data[1], &seq_num, sizeof(seq_num));
+
+    radiolinkSendP2PPacketBroadcast(&p_reply_second);
+    seq_num++;
   }
 }
 
