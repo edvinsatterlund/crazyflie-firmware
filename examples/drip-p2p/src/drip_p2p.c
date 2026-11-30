@@ -35,7 +35,7 @@ uint16_t seq_num = 0;
 
 uint8_t reconstructed_id;
 uint16_t first_seq;
-char reconstructed_message[MESSAGE_LENGTH + 1];
+char reconstructed_message[MESSAGE_LENGTH];
 
 char reconstructed_body[1+SEQ_NUM_LENGTH+MESSAGE_LENGTH];
 
@@ -83,10 +83,9 @@ void p2pcallbackHandler(P2PPacket *p)
 
     // Extract message (bytes 3-13)
     memcpy(reconstructed_message, &p->data[1 + SEQ_NUM_LENGTH], MESSAGE_LENGTH);
-    reconstructed_message[MESSAGE_LENGTH] = '\0';
 
     // Extract body (bytes 0-13)
-    memcpy(reconstructed_body, &p->data[0], sizeof(reconstructed_body));
+    memcpy(reconstructed_body, &p->data[0], MESSAGE_LENGTH);
 
     memcpy(reconstructed_public, &p->data[1 + SEQ_NUM_LENGTH + MESSAGE_LENGTH], PUBLIC_LENGTH);
 
@@ -96,10 +95,13 @@ void p2pcallbackHandler(P2PPacket *p)
   else if (received_seq == (uint16_t)(first_seq + 1)){// odd, second packet
 
     memcpy(reconstructed_sign, &first_sign, SIGN_FIRST_PACKET);
-    memcpy(&reconstructed_sign[SIGN_FIRST_PACKET], &p->data[1 + SEQ_NUM_LENGTH], SIGN_SECOND_PACKET);
+    memcpy(&reconstructed_sign[14], &p->data[1], SIGN_SECOND_PACKET);
 
-    print_hex("REKONSTRUERAT: ", reconstructed_sign, sizeof(reconstructed_sign));
-    int success = verify(reconstructed_sign, reconstructed_public, reconstructed_body, sizeof(reconstructed_body));
+  }
+
+  print_hex("REKONSTRUERAT: ", reconstructed_sign, 64);
+  int success;
+    success = verify(reconstructed_sign, reconstructed_public, reconstructed_message, strlen(reconstructed_message));
     DEBUG_PRINT("\n%d", success);
     if (success == 0) {
       DEBUG_PRINT("Verified.\n");
@@ -107,7 +109,7 @@ void p2pcallbackHandler(P2PPacket *p)
     else {
       DEBUG_PRINT("NOT Verified.\n");
     }
-  }
+  
 
   // Parse the data from the other crazyflie and print it
   /*
@@ -212,7 +214,7 @@ void appMain()
     memcpy(&p_reply_second.data[3], &signature[SIGN_FIRST_PACKET], sizeof(char)*SIGN_SECOND_PACKET);
 
     char *nullterm = "\0";
-    memcpy(&p_reply_second.data[3 + SIGN_SECOND_PACKET], nullterm, sizeof(char));
+    memcpy(&p_reply_second.data[SIGN_SECOND_PACKET], nullterm, sizeof(char));
 
     radiolinkSendP2PPacketBroadcast(&p_reply_first);
 
