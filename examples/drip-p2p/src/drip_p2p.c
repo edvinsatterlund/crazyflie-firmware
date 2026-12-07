@@ -62,6 +62,7 @@ uint8_t reconstructed_sign[SIGN_FIRST_PACKET+SIGN_SECOND_PACKET];
 uint8_t private_key[64];
 uint8_t public_key[32];
 
+// Everything that the verifyTask needs
 typedef struct {
     uint8_t id;
     uint16_t first_seq;
@@ -70,11 +71,14 @@ typedef struct {
     uint8_t signature[FULL_SIGN_LENGTH];
 } VerifyJob_t;
 
-static QueueHandle_t verifyQueue = NULL;
-static StaticQueue_t verifyQueueStruct;
-static uint8_t verifyQueueStorage[VERIFY_QUEUE_LEN * sizeof(VerifyJob_t)];
+static QueueHandle_t verifyQueue = NULL; // handle 
+static StaticQueue_t verifyQueueStruct; 
+static uint8_t verifyQueueStorage[VERIFY_QUEUE_LEN * sizeof(VerifyJob_t)]; // place for 4 tasks in queue
 
 
+// Runs in its own task, calling verify from callback handler 
+// caused problems, prob related to stack overflow
+// When the queue receives a VerifyJob, it verifies the sign on this task.
 static void verifyTask(void *pvParameters)
 {
   VerifyJob_t job;
@@ -83,6 +87,7 @@ static void verifyTask(void *pvParameters)
       int success = verify(job.signature, job.public_key, job.body, BODY_SIZE);
       if (success == 0) {
         DEBUG_PRINT("ID %u seq %u: Identity Verified.\n\n", job.id, job.first_seq);
+        //DEBUG_PRINT("Message: %s", job.body[3]);
       } else {
         DEBUG_PRINT("ID %u seq %u: Identity NOT Verified (code %d).\n\n", job.id, job.first_seq, success);
       }
@@ -152,11 +157,11 @@ void p2pcallbackHandler(P2PPacket *p)
     DEBUG_PRINT("Received from drone with ID: %u, packet with SEQ: %u, message: %s.\n", 
         id, received_seq-1, reconstructed_message);
     
-
+    // Reconstruct everything
     memcpy(reconstructed_sign, &first_sign, SIGN_FIRST_PACKET);
     memcpy(&reconstructed_sign[14], &p->data[1+SEQ_NUM_LENGTH], SIGN_SECOND_PACKET);
     
-    
+    // Create a VerifyJob, copy everything it needs to run asynchronically
     VerifyJob_t job;
     job.id = id;
     job.first_seq = first_seq;
@@ -165,13 +170,11 @@ void p2pcallbackHandler(P2PPacket *p)
     memcpy(job.signature, first_sign, SIGN_FIRST_PACKET);
     memcpy(&job.signature[SIGN_FIRST_PACKET], &p->data[1 + SEQ_NUM_LENGTH], SIGN_SECOND_PACKET);
 
-    if (verifyQueue != NULL) {
-      if (xQueueSend(verifyQueue, &job, 0) != pdPASS) {
-        DEBUG_PRINT("Verify queue full, dropping pair seq %u\n", first_seq);
-      }
+    // Queue the verification of the reassembled packet, runs asynchronic.
+    if (xQueueSend(verifyQueue, &job, 0) != pdPASS) {
+      DEBUG_PRINT("Verify queue full, dropping pair seq %u\n", first_seq);
     }
-
-
+  
     
     }
 
@@ -189,20 +192,22 @@ void p2pcallbackHandler(P2PPacket *p)
 }
 
 
+// Fragmentation structure:
+// First packet 60 bytes:
+// 1 byte: ID
+// 2 byte: seq number
+// 11 byte: Hello world
+// 32 byte: Public key
+// 14 bytes: 14 from signature
+
+// Second packet:
+// 1 byte: ID
+// 2 byte: seq number
+// 50 bytes: signature
 
 void appMain()
 {
   DEBUG_PRINT("Waiting for activation ...\n");
-  // First packet:
-  // 1 byte: ID
-  // 2 byte: seq number
-  // 11 byte: Hello world
-  // 32 byte: Public key
-  // 14 bytes: 14 from signature
-  
-  // Second packet:
-  // 50 bytes: signature
-  // 1 byte: \0
 
   // Initialize the p2p packet 
   static P2PPacket p_reply_first;
@@ -235,13 +240,16 @@ void appMain()
   // Id second packet (only static field in second)
   p_reply_second.data[0] = my_id;
 
-
+  // Initialize verifyQueue
   verifyQueue = xQueueCreateStatic(
       VERIFY_QUEUE_LEN,
       sizeof(VerifyJob_t),
       verifyQueueStorage,
       &verifyQueueStruct
   );
+
+  // Start the verifyTask task. It will run forvever (while(1)) with
+  // low priority, only using significant CPU when it receives a VerifyJob
   xTaskCreate(
       verifyTask,
       "verify",
@@ -273,7 +281,7 @@ void appMain()
     sign(signature, private_key, message, BODY_SIZE);
 
     // Put first 14 bytes of signature in message, (first packet)
-    memcpy(&message[1+MESSAGE_LENGTH+32+2], signature, sizeof(char)*SIGN_FIRST_PACKET);
+    memcpy(&message[1+MESSAGE_LENGTH+PUBLIC_LENGTH+SEQ_NUM_LENGTH], signature, sizeof(char)*SIGN_FIRST_PACKET);
 
     // Copy message to first packet
     memcpy(&p_reply_first.data[0], message, sizeof(char)*MAX_PAYLOAD);
