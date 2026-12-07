@@ -30,7 +30,6 @@ void rngInit(void)
     rngInitialized = true;
 }
 
-// Returns true on success
 bool rngGetBytes(uint8_t *buf, size_t len)
 {
     rngInit();
@@ -39,12 +38,10 @@ bool rngGetBytes(uint8_t *buf, size_t len)
     bool havePrev = false;
 
     while (len > 0) {
-        // Wait for data ready, with a timeout
         uint32_t timeout = 100000;
         while ((RNG->SR & RNG_SR_DRDY) == 0) {
             if ((RNG->SR & RNG_SR_CECS) != 0 ||
                 (RNG->SR & RNG_SR_SECS) != 0) {
-                // Clock or seed error: clear flags and reinitialize
                 RNG->SR = ~((RNG_SR_CECS | RNG_SR_SECS) << 4);
                 RNG->CR &= ~RNG_CR_RNGEN;
                 RNG->CR |= RNG_CR_RNGEN;
@@ -54,8 +51,6 @@ bool rngGetBytes(uint8_t *buf, size_t len)
 
         uint32_t r = RNG->DR;
 
-        // Per ST's recommendation: discard the first value and
-        // reject consecutive identical values (continuous self-test)
         if (!havePrev || r == prev) {
             prev = r;
             havePrev = true;
