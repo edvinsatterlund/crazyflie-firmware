@@ -272,7 +272,7 @@ void appMain()
     //    however since they are sending every 2 seconds, and they are not started up at the same
     //    time and their internal clocks are different, there is not really something to worry about
     
-    vTaskDelay(M2T(3000));
+    vTaskDelay(M2T(2000));
 
     //-----------------------Set dynamic fields of first packet and send-----------------------------
     memcpy(&message[1], &seq_num, sizeof(seq_num));
