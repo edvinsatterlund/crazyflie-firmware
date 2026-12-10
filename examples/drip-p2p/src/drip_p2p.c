@@ -64,28 +64,28 @@ uint8_t reconstructed_sign[SIGN_FIRST_PACKET+SIGN_SECOND_PACKET];
 uint8_t private_key[64];
 uint8_t public_key[32];
 
-// Everything that the verifyTask needs
+// Everything that the verify_task needs
 typedef struct {
     uint8_t id;
     uint16_t first_seq;
     char body[BODY_SIZE];
     uint8_t public_key[PUBLIC_LENGTH];
     uint8_t signature[FULL_SIGN_LENGTH];
-} VerifyJob_t;
+} verifyJob;
 
-static QueueHandle_t verifyQueue = NULL; // handle 
-static StaticQueue_t verifyQueueStruct; 
-static uint8_t verifyQueueStorage[VERIFY_QUEUE_LEN * sizeof(VerifyJob_t)]; // place for 4 tasks in queue
+static QueueHandle_t verify_queue = NULL; // handle 
+static StaticQueue_t verify_queue_struct; 
+static uint8_t verify_queue_storage[VERIFY_QUEUE_LEN * sizeof(verifyJob)]; // place for 4 tasks in queue
 
 
 // Runs in its own task, calling verify from callback handler 
 // caused problems, prob related to stack overflow
 // When the queue receives a VerifyJob, it verifies the sign on this task.
-static void verifyTask(void *pvParameters)
-{
-  VerifyJob_t job;
+static void verify_task(void *pvParameters){
+  verifyJob job;
   while (1) {
-    if (xQueueReceive(verifyQueue, &job, portMAX_DELAY) == pdPASS) {
+    if (xQueueReceive(verify_queue, &job, portMAX_DELAY) == pdPASS) {
+
       int success = verify(job.signature, job.public_key, job.body, BODY_SIZE);
       if (success == 0) {
         DEBUG_PRINT("Identity Verified.\n\n");
@@ -97,7 +97,7 @@ static void verifyTask(void *pvParameters)
 }
 
 
-void print_hex(const char *label, const uint8_t *data, size_t len) {
+void print_hex(const char *label, const uint8_t *data, size_t len){
     static const char hex[] = "0123456789abcdef";
     char buf[2 * 64 + 1];
     if (len > 64) len = 64;
@@ -110,8 +110,7 @@ void print_hex(const char *label, const uint8_t *data, size_t len) {
 }
 
 
-void key_generation()
-{
+void key_generation(){
     if (!generate_keys(private_key, public_key)) {
       DEBUG_PRINT("Failed to load or generate persistent keys.\n");
       return;
@@ -122,8 +121,7 @@ void key_generation()
 
 
 
-void p2pcallbackHandler(P2PPacket *p)
-{
+void p2pcallbackHandler(P2PPacket *p){
   
   uint8_t id = p->data[0];
 
@@ -160,8 +158,8 @@ void p2pcallbackHandler(P2PPacket *p)
     memcpy(reconstructed_sign, &first_sign, SIGN_FIRST_PACKET);
     memcpy(&reconstructed_sign[SIGN_FIRST_PACKET], &p->data[1+SEQ_NUM_LENGTH], SIGN_SECOND_PACKET);
     
-    // Create a VerifyJob, copy everything it needs to run asynchronically
-    VerifyJob_t job;
+    // Create a verifyJob, copy everything it needs to run asynchronically
+    verifyJob job;
     job.id = id;
     job.first_seq = first_seq;
     memcpy(job.body, reconstructed_body, BODY_SIZE);
@@ -170,7 +168,7 @@ void p2pcallbackHandler(P2PPacket *p)
     memcpy(&job.signature[SIGN_FIRST_PACKET], &p->data[1 + SEQ_NUM_LENGTH], SIGN_SECOND_PACKET);
 
     // Queue the verification of the reassembled packet, runs asynchronic.
-    if (xQueueSend(verifyQueue, &job, 0) != pdPASS) {
+    if (xQueueSend(verify_queue, &job, 0) != pdPASS) {
       DEBUG_PRINT("Verify queue full, dropping pair seq %u\n", first_seq);
     }
   
@@ -221,18 +219,18 @@ void appMain()
   // Id second packet (only static field in second)
   p_reply_second.data[0] = my_id;
 
-  // Initialize verifyQueue
-  verifyQueue = xQueueCreateStatic(
+  // Initialize verify_queue
+  verify_queue = xQueueCreateStatic(
       VERIFY_QUEUE_LEN,
-      sizeof(VerifyJob_t),
-      verifyQueueStorage,
-      &verifyQueueStruct
+      sizeof(verifyJob),
+      verify_queue_storage,
+      &verify_queue_struct
   );
 
-  // Start the verifyTask task. It will run forvever (while(1)) with
+  // Start the verify_task task. It will run forvever (while(1)) with
   // low priority, only using significant CPU when it receives a VerifyJob
   xTaskCreate(
-      verifyTask,
+      verify_task,
       "verify",
       1024,
       NULL,
