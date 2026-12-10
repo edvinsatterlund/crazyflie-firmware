@@ -48,7 +48,6 @@
 
 uint16_t seq_num = 0;
 
-
 uint8_t reconstructed_id;
 uint16_t first_seq;
 
@@ -131,8 +130,6 @@ void p2pcallbackHandler(P2PPacket *p)
   uint16_t received_seq;
   memcpy(&received_seq, &p->data[1], sizeof(received_seq));
 
-  //DEBUG_PRINT("Received packet from drone with ID: %u, and SEQ: %u\n\n\n", id, received_seq); 
-  
   // Even, first packet
   if (received_seq % 2 == 0){
     
@@ -216,13 +213,11 @@ void appMain()
 
   
   //-------------Set static fields of first packet--------------
-  uint8_t message[60];
-  message[0] = my_id;
+  p_reply_first.data[0] = my_id;
   
-  memcpy(&message[1+SEQ_NUM_LENGTH+MESSAGE_LENGTH], public_key, sizeof(char)*32);
+  memcpy(&p_reply_first.data[1+SEQ_NUM_LENGTH+MESSAGE_LENGTH], public_key, sizeof(char)*32);
   //------------------------------------------------------------
   
-
   // Id second packet (only static field in second)
   p_reply_second.data[0] = my_id;
 
@@ -262,23 +257,21 @@ void appMain()
     vTaskDelay(M2T(500));
 
     //-----------------------Set dynamic fields of first packet and send-----------------------------
-    memcpy(&message[1], &seq_num, sizeof(seq_num));
+    memcpy(&p_reply_first.data[1], &seq_num, sizeof(seq_num));
     seq_num++;
 
-    // Read accelerometer sensor data, copy to message
+    // Read accelerometer sensor data, copy to first
     Axis3f acc;
     acc.x = logGetFloat(idAccX); // read pointer, fast 
     acc.y = logGetFloat(idAccY);
     acc.z = logGetFloat(idAccZ);
-    memcpy(&message[1 + SEQ_NUM_LENGTH], &acc, sizeof(Axis3f));
+    memcpy(&p_reply_first.data[1 + SEQ_NUM_LENGTH], &acc, sizeof(Axis3f));
     
-    sign(signature, private_key, message, BODY_SIZE);
+    sign(signature, private_key, p_reply_first.data, BODY_SIZE);
 
-    // Put first 13 bytes of signature in message, (first packet)
-    memcpy(&message[1+MESSAGE_LENGTH+PUBLIC_LENGTH+SEQ_NUM_LENGTH], signature, sizeof(char)*SIGN_FIRST_PACKET);
+    // Put first 13 bytes of signature in first packet
+    memcpy(&p_reply_first.data[1+MESSAGE_LENGTH+PUBLIC_LENGTH+SEQ_NUM_LENGTH], signature, sizeof(char)*SIGN_FIRST_PACKET);
 
-    // Copy message to first packet
-    memcpy(&p_reply_first.data[0], message, sizeof(char)*MAX_PAYLOAD);
 
     // Send first packet
     radiolinkSendP2PPacketBroadcast(&p_reply_first);
