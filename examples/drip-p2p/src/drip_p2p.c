@@ -88,9 +88,9 @@ static void verify_task(void *pvParameters){
 
       int success = verify(job.signature, job.public_key, job.body, BODY_SIZE);
       if (success == 0) {
-        DEBUG_PRINT("Identity Verified.\n\n");
+        DEBUG_PRINT("Integrity Verified.\n\n");
       } else {
-        DEBUG_PRINT("Identity NOT Verified (code %d).\n\n", success);
+        DEBUG_PRINT("Integrity NOT Verified (code %d).\n\n", success);
       }
     }
   }
@@ -190,8 +190,6 @@ void p2pcallbackHandler(P2PPacket *p){
 // 51 bytes: rest of signature
 void appMain()
 {
-  DEBUG_PRINT("Waiting for activation ...\n");
-
   // Initialize the p2p packet 
   static P2PPacket p_reply_first;
   static P2PPacket p_reply_second;
@@ -209,7 +207,6 @@ void appMain()
   uint64_t address = configblockGetRadioAddress();
   uint8_t my_id =(uint8_t)((address) & 0x00000000ff);
 
-  
   //-------------Set static fields of first packet--------------
   p_reply_first.data[0] = my_id;
   
@@ -227,8 +224,9 @@ void appMain()
       &verify_queue_struct
   );
 
-  // Start the verify_task task. It will run forvever (while(1)) with
-  // low priority, only using significant CPU when it receives a VerifyJob
+  // Start the verify_task task. It will run 
+  // forvever (while(1)) with low priority, 
+  // only using significant CPU when it receives a VerifyJob
   xTaskCreate(
       verify_task,
       "verify",
@@ -281,7 +279,7 @@ void appMain()
     memcpy(&p_reply_second.data[1], &seq_num, sizeof(seq_num));
     seq_num++;
 
-    // Remaining 50 bytes of signature
+    // Remaining 51 bytes of signature
     memcpy(&p_reply_second.data[3], &signature[SIGN_FIRST_PACKET], sizeof(char)*SIGN_SECOND_PACKET);
 
     vTaskDelay(M2T(200));
